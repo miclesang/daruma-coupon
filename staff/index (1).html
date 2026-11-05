@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MEGA DARUMA Staff</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<style>
+  :root { --red: #c8102e; --green: #0a8f47; --orange: #e07b00; --gray: #6b6b6b; --ink: #222; --bg: #f2f2f2; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font-family: -apple-system, "Noto Sans Thai", "Sukhumvit Set", sans-serif; }
+  header { background: #333; color: #fff; padding: 12px 16px; font-weight: 700; text-align: center; font-size: 15px; }
+  header small { display: block; font-weight: 400; opacity: .8; font-size: 12px; margin-top: 2px; }
+  main { padding: 16px; max-width: 460px; margin: 0 auto; }
+  .card { background: #fff; border-radius: 16px; padding: 20px 18px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
+  .result { border-radius: 16px; padding: 18px; color: #fff; text-align: center; margin-bottom: 14px; }
+  .result h1 { margin: 0 0 4px; font-size: 26px; }
+  .result p { margin: 4px 0; font-size: 15px; }
+  .r-green { background: var(--green); } .r-red { background: var(--red); }
+  .r-orange { background: var(--orange); } .r-gray { background: var(--gray); }
+  .center { text-align: center; }
+  .muted { color: #777; font-size: 14px; }
+  label.field { display: block; font-weight: 700; margin: 14px 0 6px; }
+  input[type=number] { width: 100%; font-size: 26px; padding: 12px; border: 2px solid #ccc; border-radius: 12px; text-align: right; }
+  .check { display: flex; gap: 10px; align-items: center; background: #fff7e6; border: 1px solid #f0d9a8;
+           border-radius: 12px; padding: 12px; margin-top: 14px; font-weight: 700; }
+  .check input { width: 26px; height: 26px; flex: none; }
+  .photo-box { margin-top: 14px; }
+  .photo-box img { width: 100%; border-radius: 12px; margin-top: 8px; display: block; }
+  button { width: 100%; border: 0; border-radius: 12px; padding: 16px; font-size: 18px; font-weight: 700;
+           background: var(--red); color: #fff; margin-top: 12px; font-family: inherit; }
+  button.scan { background: #06c755; font-size: 22px; padding: 22px; }
+  button.sub { background: #fff; color: #333; border: 2px solid #999; }
+  button:disabled { background: #ccc; color: #fff; }
+  .warn { color: var(--red); font-weight: 700; font-size: 14px; margin-top: 6px; }
+  #photoView img { width: 100%; border-radius: 12px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<header id="head">MEGA DARUMA Staff<small id="who"></small></header>
+<main id="app"><div class="card center"><p class="muted">กำลังโหลด...</p></div></main>
+
+<script>
+/* ===================== 設定（ここだけ書き換える） ===================== */
+const API_URL = 'ここにウェブアプリのURL（/exec で終わるもの）を貼る';
+const DEFAULT_LIFF_ID = '2012393315-0UHmpvMI';   // MEGAのスタッフ用LIFF
+/* ==================================================================== */
+
+const LIFF_ID = new URLSearchParams(location.search).get('liff') || DEFAULT_LIFF_ID;
+const app = document.getElementById('app');
+let me = null;          // ログイン中のスタッフ { staffName, storeName, settings }
+let currentCode = null; // 読み取ったクーポン番号
+let photoData = null;   // 縮小済みの写真（data URL）
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function hhmm(s) { return String(s || '').split(' ').pop().slice(0, 5); }
+
+function tokenExpired() {
+  const t = liff.getDecodedIDToken();
+  return !t || t.exp * 1000 < Date.now() + 60000;
+}
+function relogin() { liff.logout(); liff.login({ redirectUri: location.href }); }
+
+/** GASに問い合わせる（混雑・通信エラー時は最大3回まで再送） */
+async function api(action, extra) {
+  const body = Object.assign({ action: action, liffId: LIFF_ID, idToken: liff.getIDToken() }, extra || {});
+  for (let i = 0; i < 3; i++) {
+    try {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(body)
+      });
+      const j = await res.json();
+      if (j.result === 'BUSY' || j.state === 'BUSY' || j.error === 'SERVER') throw new Error('retry');
+      return j;
+    } catch (e) {
+      if (i === 2) return { error: 'NETWORK' };
+      await new Promise(r => setTimeout(r, 1500 * (i + 1) + Math.random() * 1000));
+    }
+  }
+}
+
+async function main() {
+  try {
+    await liff.init({ liffId: LIFF_ID });
+  } catch (e) {
+    return renderMessage('r-gray', 'เปิดไม่ได้', 'กรุณาเปิดจากแอป LINE');
+  }
+  if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return; }
+  if (tokenExpired()) { relogin(); return; }
+
+  const r = await api('staffMe');
+  if (r.error === 'AUTH') { relogin(); return; }
+  if (r.error === 'STAFF_PENDING') {
+    return renderMessage('r-gray', 'ยังไม่ได้รับอนุญาต',
+      'ชื่อ: ' + esc(r.name) + '<br>กรุณาแจ้งผู้จัดการเพื่อเปิดสิทธิ์ แล้วเปิดหน้านี้อีกครั้ง', true);
+  }
+  if (r.error) return renderMessage('r-gray', 'เกิดข้อผิดพลาด', 'กรุณาลองใหม่อีกครั้ง', true);
+
+  me = r;
+  document.getElementById('head').firstChild.textContent = r.storeName;
+  document.getElementById('who').textContent = 'พนักงาน: ' + r.staffName;
+  renderHome();
+}
+
+/* ===================== 画面 ===================== */
+
+function renderHome(note) {
+  currentCode = null; photoData = null;
+  app.innerHTML = `
+    ${note || ''}
+    <div class="card center">
+      <button class="scan" id="scanBtn">📷 สแกน QR คูปอง</button>
+      <p class="muted">ส่วนลด ${esc(me.settings.discount)} บาท / ซื้อครบ ${esc(me.settings.minPurchase)} บาทขึ้นไป</p>
+    </div>`;
+  document.getElementById('scanBtn').onclick = scan;
+}
+
+function renderMessage(cls, title, body, withReload) {
+  app.innerHTML = `<div class="result ${cls}"><h1>${title}</h1><p>${body}</p></div>
+    ${withReload ? '<button class="sub" onclick="location.reload()">เปิดอีกครั้ง</button>' : ''}`;
+}
+
+/** LINEのカメラでQRを読む */
+async function scan() {
+  let value;
+  try {
+    const res = await liff.scanCodeV2();
+    value = (res && res.value || '').trim();
+  } catch (e) {
+    return renderHome(`<div class="result r-gray"><p>ไม่สามารถเปิดกล้องได้ กรุณาลองอีกครั้ง</p></div>`);
+  }
+  if (!value) return renderHome();
+
+  app.innerHTML = `<div class="card center"><p class="muted">กำลังตรวจสอบ...</p></div>`;
+  const r = await api('check', { code: value });
+  currentCode = value;
+  showCheck(r, false);
+}
+
+/** 読み取り結果を色分けして表示する（justRedeemed＝今この画面で使用処理した直後か） */
+function showCheck(r, justRedeemed) {
+  if (r.error === 'AUTH') { relogin(); return; }
+  if (r.error) return renderHome(`<div class="result r-gray"><p>เกิดข้อผิดพลาด กรุณาลองอีกครั้ง</p></div>`);
+
+  const again = `<button class="sub" onclick="renderHome()">สแกนใบต่อไป</button>`;
+
+  switch (r.result) {
+    case 'VALID':
+      return renderRedeemForm(r);
+
+    case 'USED':
+      // 自分が今処理した直後（再送で「使用済み」と返った場合も含む）は成功として表示
+      if (justRedeemed && r.staffName === me.staffName) {
+        app.innerHTML = `<div class="result r-green">
+            <h1>สำเร็จ ✓</h1>
+            <p style="font-size:22px"><b>ลด ${esc(me.settings.discount)} บาท</b></p>
+            <p>เวลา ${esc(hhmm(r.usedAt))} น. / ยอดก่อนลด ${esc(r.amount)} บาท</p>
+          </div>${again}`;
+        return;
+      }
+      app.innerHTML = `<div class="result r-red">
+          <h1>ใช้แล้ว ✕</h1>
+          <p>เวลาใช้: <b>${esc(r.usedAt)}</b></p>
+          <p>พนักงาน: ${esc(r.staffName)}</p>
+          <p>ยอดก่อนลด: ${esc(r.amount)} บาท</p>
+        </div>
+        <button class="sub" id="photoBtn">ดูรูปบิล</button>
+        <div id="photoView"></div>${again}`;
+      document.getElementById('photoBtn').onclick = loadPhoto;
+      return;
+
+    case 'EXPIRED':
+      app.innerHTML = `<div class="result r-gray"><h1>หมดอายุ</h1>
+        <p>คูปองวันที่ ${esc(String(r.expiresAt).slice(0, 10))} หมดอายุเวลา ${esc(hhmm(r.expiresAt))} น.</p></div>${again}`;
+      return;
+
+    case 'OTHER_STORE':
+      app.innerHTML = `<div class="result r-orange"><h1>คูปองสาขาอื่น</h1>
+        <p>คูปองนี้ใช้ได้ที่ ${esc(r.storeName)} เท่านั้น</p></div>${again}`;
+      return;
+
+    case 'UNDER_MIN':
+      return renderHome(`<div class="result r-gray"><p>ยอดซื้อไม่ถึง ${esc(r.minPurchase)} บาท</p></div>`);
+    case 'NEED_PHOTO':
+    case 'NEED_QUEUE_CHECK':
+    case 'PHOTO_TOO_LARGE':
+      return renderHome(`<div class="result r-gray"><p>ข้อมูลไม่ครบ กรุณาสแกนใหม่อีกครั้ง</p></div>`);
+
+    default: // INVALID
+      app.innerHTML = `<div class="result r-gray"><h1>ไม่ใช่คูปอง</h1><p>QR นี้ไม่ใช่คูปองของร้าน</p></div>${again}`;
+  }
+}
+
+/** 有効なクーポン：金額・行列チェック・写真の入力 */
+function renderRedeemForm(r) {
+  const min = Number(me.settings.minPurchase);
+  app.innerHTML = `
+    <div class="result r-green">
+      <h1>ใช้ได้ ✓</h1>
+      <p>ลูกค้า: ${esc(r.customerName)} / รับเวลา ${esc(hhmm(r.issuedAt))} น.</p>
+    </div>
+    <div class="card">
+      <label class="field">ยอดซื้อก่อนลด (บาท)</label>
+      <input type="number" id="amount" inputmode="numeric" min="0" placeholder="0">
+      <div class="warn" id="amountWarn"></div>
+
+      <label class="check"><input type="checkbox" id="noQueue">บิลนี้ไม่ได้ใช้บัตรส่วนลดคิว</label>
+
+      <div class="photo-box">
+        <label class="field">ถ่ายรูปหน้าจอแคชเชียร์ (ยอดก่อนลด)</label>
+        <input type="file" id="photo" accept="image/*" capture="environment">
+        <img id="preview" alt="" style="display:none">
+      </div>
+
+      <button id="useBtn" disabled>ใช้คูปอง (ลด ${esc(r.discount)} บาท)</button>
+      <button class="sub" onclick="renderHome()">ยกเลิก</button>
+    </div>`;
+
+  const amount = document.getElementById('amount');
+  const noQueue = document.getElementById('noQueue');
+  const useBtn = document.getElementById('useBtn');
+  const warn = document.getElementById('amountWarn');
+
+  const update = () => {
+    const a = Number(amount.value);
+    warn.textContent = amount.value && a < min ? 'ยอดซื้อต้องครบ ' + min + ' บาทขึ้นไป' : '';
+    useBtn.disabled = !(a >= min && noQueue.checked && photoData);
+  };
+  amount.oninput = update;
+  noQueue.onchange = update;
+
+  document.getElementById('photo').onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    photoData = await shrink(file);
+    const pv = document.getElementById('preview');
+    pv.src = photoData; pv.style.display = 'block';
+    update();
+  };
+
+  useBtn.onclick = async () => {
+    useBtn.disabled = true;
+    useBtn.textContent = 'กำลังบันทึก...';
+    const res = await api('redeem', {
+      code: currentCode, amount: Number(amount.value), noQueueTicket: noQueue.checked, photo: photoData
+    });
+    showCheck(res, true);
+  };
+}
+
+/** 写真を長辺1280pxのJPEGに縮小する（送信を速くするため） */
+function shrink(file) {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      const max = 1280;
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL('image/jpeg', 0.7));
+    };
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+/** 使用済みクーポンの写真を表示 */
+async function loadPhoto() {
+  const btn = document.getElementById('photoBtn');
+  btn.disabled = true; btn.textContent = 'กำลังโหลดรูป...';
+  const r = await api('photo', { code: currentCode });
+  const view = document.getElementById('photoView');
+  view.innerHTML = r.photo ? `<img src="${r.photo}" alt="">` : '<p class="muted center">ไม่มีรูป</p>';
+  btn.style.display = 'none';
+}
+
+main();
+</script>
+</body>
+</html>
