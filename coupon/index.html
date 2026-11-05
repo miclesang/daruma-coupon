@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MEGA DARUMA Coupon</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+  :root { --red: #c8102e; --ink: #222; --muted: #777; --bg: #f6f1ea; --line: #e5ddd2; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font-family: -apple-system, "Noto Sans Thai", "Sukhumvit Set", sans-serif; }
+  header { background: var(--red); color: #fff; padding: 14px 16px; font-weight: 700; text-align: center; }
+  main { padding: 16px; max-width: 440px; margin: 0 auto; }
+  .card { background: #fff; border-radius: 16px; padding: 20px 18px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
+  h1 { font-size: 22px; margin: 0 0 6px; text-align: center; }
+  .big { font-size: 40px; font-weight: 800; color: var(--red); text-align: center; margin: 8px 0; }
+  .center { text-align: center; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .cond { font-size: 14px; line-height: 1.7; padding-left: 20px; margin: 14px 0; }
+  .consent { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; line-height: 1.6;
+             background: #faf7f2; border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 14px 0; }
+  .consent input { width: 22px; height: 22px; flex: none; margin-top: 2px; }
+  button { width: 100%; border: 0; border-radius: 12px; padding: 15px; font-size: 17px; font-weight: 700;
+           background: var(--red); color: #fff; margin-top: 10px; font-family: inherit; }
+  button.sub { background: #fff; color: var(--red); border: 2px solid var(--red); }
+  button.line { background: #06c755; }
+  button:disabled { background: #ccc; color: #fff; border-color: #ccc; }
+  #qr { display: flex; justify-content: center; padding: 14px; background: #fff; }
+  .clock { font-size: 28px; font-weight: 700; text-align: center; letter-spacing: 2px; margin: 6px 0; }
+  .badge { display: inline-block; padding: 6px 14px; border-radius: 999px; font-weight: 700; }
+  .ok { background: #e8f6ee; color: #0a7a3d; }
+  .ng { background: #f4f4f4; color: #666; }
+</style>
+</head>
+<body>
+<header id="store">MEGA DARUMA</header>
+<main id="app"><div class="card center"><p class="muted">กำลังโหลด...</p></div></main>
+
+<script>
+/* ===================== 設定（ここだけ書き換える） ===================== */
+const API_URL = 'ここにウェブアプリのURL（/exec で終わるもの）を貼る';
+const DEFAULT_LIFF_ID = '2012393315-gPJdYtEf';                 // MEGAのお客さん用LIFF
+const OA_ADD_FRIEND_URL = 'https://line.me/R/ti/p/@575lktti';   // MEGAの公式アカウント
+/* ==================================================================== */
+
+// 将来の多店舗用：URLに ?liff=xxxx が付いていればそのLIFF IDを使う
+const LIFF_ID = new URLSearchParams(location.search).get('liff') || DEFAULT_LIFF_ID;
+
+const app = document.getElementById('app');
+let clockTimer = null;
+
+/** 画面に表示する文字を安全にする（記号を無害化） */
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+/** "2026-11-07 19:00:00" や "19:00" から "19:00" を取り出す */
+function hhmm(s) { return String(s || '').split(' ').pop().slice(0, 5); }
+
+/** 次回の配布日を「วันเสาร์ที่ 7 พ.ย.」の形にする */
+function nextDayText(next) {
+  if (!next) return '';
+  const d = new Date(Date.now() + next.daysAhead * 86400000);
+  return new Intl.DateTimeFormat('th-TH',
+    { timeZone: 'Asia/Bangkok', weekday: 'long', day: 'numeric', month: 'short' }).format(d);
+}
+
+/** IDトークンの期限切れ確認（残り1分未満なら切れているとみなす） */
+function tokenExpired() {
+  const t = liff.getDecodedIDToken();
+  return !t || t.exp * 1000 < Date.now() + 60000;
+}
+
+/** LINEログインをやり直す */
+function relogin() {
+  liff.logout();
+  liff.login({ redirectUri: location.href });
+}
+
+/**
+ * GASに問い合わせる
+ * 混雑（BUSY）や通信エラーのときは、間隔をずらしながら最大3回まで再送する
+ */
+async function api(action, extra) {
+  const body = Object.assign({
+    action: action,
+    liffId: LIFF_ID,
+    idToken: liff.getIDToken(),
+    accessToken: liff.getAccessToken()
+  }, extra || {});
+
+  for (let i = 0; i < 3; i++) {
+    try {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // text/plain にすると事前確認の通信が不要になる
+        body: JSON.stringify(body)
+      });
+      const j = await res.json();
+      if (j.state === 'BUSY' || j.error === 'SERVER') throw new Error('retry');
+      return j;
+    } catch (e) {
+      if (i === 2) return { error: 'NETWORK' };
+      // 1.5秒・3秒…＋ランダムな待ち時間（全員が同じ瞬間に再送しないように）
+      await new Promise(r => setTimeout(r, 1500 * (i + 1) + Math.random() * 1000));
+    }
+  }
+}
+
+/** 最初に実行される処理 */
+async function main() {
+  try {
+    await liff.init({ liffId: LIFF_ID });
+  } catch (e) {
+    return renderError('ไม่สามารถเปิดหน้านี้ได้ กรุณาเปิดจากแอป LINE');
+  }
+  if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return; }
+  if (tokenExpired()) { relogin(); return; }
+
+  await refresh();
+
+  // 画面に戻ってきたとき（レジで使用処理された後など）に状態を更新する
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refresh();
+  });
+}
+
+async function refresh() {
+  if (tokenExpired()) { relogin(); return; }
+  handle(await api('status'));
+}
+
+function handle(r) {
+  if (r.error === 'AUTH') { relogin(); return; }
+  if (r.error) { renderError(); return; }
+  render(r);
+}
+
+/* ===================== 画面の描画 ===================== */
+
+function condHtml(s) {
+  return `<ul class="cond">
+    <li>ส่วนลด ${esc(s.discount)} บาท เมื่อซื้อครบ ${esc(s.minPurchase)} บาทขึ้นไป</li>
+    <li>ใช้ได้ถึง ${esc(s.useEnd)} น. ของวันที่รับคูปองเท่านั้น</li>
+    <li>1 คน 1 สิทธิ์ต่อวัน</li>
+    <li>ไม่สามารถใช้ร่วมกับบัตรส่วนลดคิวหน้าร้านในบิลเดียวกันได้</li>
+  </ul>`;
+}
+
+function friendButtonHtml() {
+  return `<button class="line" onclick="liff.openWindow({ url: OA_ADD_FRIEND_URL })">เพิ่มเพื่อน LINE</button>`;
+}
+
+function render(r) {
+  if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
+  const s = r.settings || {};
+  if (r.storeName) document.getElementById('store').textContent = r.storeName;
+
+  switch (r.state) {
+    case 'CAN_ISSUE': {
+      const store = esc(r.storeName || 'MEGA DARUMA WAREHOUSE PATTAYA');
+      app.innerHTML = `<div class="card">
+        <h1>คูปองส่วนลด</h1>
+        <div class="big">${esc(s.discount)} บาท</div>
+        ${condHtml(s)}
+        <label class="consent">
+          <input type="checkbox" id="agree">
+          <span>ฉันยินยอมให้ ${store} เก็บและใช้ชื่อ LINE, LINE ID และประวัติการใช้คูปองของฉัน
+          เพื่อการออกคูปอง ป้องกันการใช้สิทธิ์ซ้ำ และส่งข่าวสารโปรโมชั่นผ่าน LINE Official Account</span>
+        </label>
+        <button id="issue" disabled>รับคูปอง</button>
+      </div>`;
+      const agree = document.getElementById('agree');
+      const btn = document.getElementById('issue');
+      agree.onchange = () => { btn.disabled = !agree.checked; };
+      btn.onclick = async () => {
+        btn.disabled = true;
+        btn.textContent = 'กำลังรับคูปอง...';
+        handle(await api('issue', { consent: true }));
+      };
+      break;
+    }
+
+    case 'UNUSED': {
+      app.innerHTML = `<div class="card center">
+        <span class="badge ok">คูปองพร้อมใช้</span>
+        <div class="big">${esc(s.discount)} บาท</div>
+        <div id="qr"></div>
+        <div class="clock" id="clock"></div>
+        <p><b>แสดง QR นี้ที่แคชเชียร์</b></p>
+        <p class="muted">ใช้ได้ถึง ${esc(hhmm(r.coupon.expiresAt))} น. วันนี้</p>
+        <div style="text-align:left">${condHtml(s)}</div>
+        <button class="sub" onclick="refresh()">อัปเดตสถานะ</button>
+      </div>`;
+      new QRCode(document.getElementById('qr'), {
+        text: r.coupon.code, width: 230, height: 230, correctLevel: QRCode.CorrectLevel.M
+      });
+      // 動く時計：スクリーンショットではないことをスタッフが確認できる
+      const tick = () => {
+        document.getElementById('clock').textContent = new Intl.DateTimeFormat('th-TH',
+          { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+          .format(new Date());
+      };
+      tick();
+      clockTimer = setInterval(tick, 1000);
+      break;
+    }
+
+    case 'USED':
+      app.innerHTML = `<div class="card center">
+        <span class="badge ng">ใช้คูปองแล้ว ✓</span>
+        <h1 style="margin-top:14px">ขอบคุณที่ใช้บริการค่ะ</h1>
+        <p class="muted">เวลาใช้: ${esc(hhmm(r.coupon.usedAt))} น.</p>
+      </div>`;
+      break;
+
+    case 'EXPIRED':
+      app.innerHTML = `<div class="card center">
+        <span class="badge ng">คูปองหมดอายุแล้ว</span>
+        <p class="muted" style="margin-top:14px">หมดอายุเวลา ${esc(hhmm(r.coupon.expiresAt))} น.</p>
+      </div>`;
+      break;
+
+    case 'BEFORE':
+      app.innerHTML = `<div class="card center">
+        <h1>ยังไม่เปิดรับคูปอง</h1>
+        <p>เริ่มรับได้เวลา <b>${esc(s.issueStart)} น.</b></p>
+        <button class="sub" onclick="refresh()">ลองอีกครั้ง</button>
+      </div>`;
+      break;
+
+    case 'CLOSED':
+    case 'NOT_DAY':
+    case 'SOLD_OUT': {
+      const title = r.state === 'CLOSED' ? 'ขออภัยค่ะ หมดเวลารับคูปองของวันนี้แล้ว'
+                  : r.state === 'SOLD_OUT' ? 'ขออภัยค่ะ คูปองของวันนี้หมดแล้ว'
+                  : 'วันนี้ไม่มีการแจกคูปอง';
+      app.innerHTML = `<div class="card center">
+        <h1 style="font-size:19px">${title}</h1>
+        <p class="muted">(รับได้เวลา ${esc(s.issueStart)}–${esc(s.issueEnd)} น.)</p>
+        ${r.next ? `<p>รอบถัดไป: <b>${esc(nextDayText(r.next))} ${esc(s.issueStart)} น.</b></p>` : ''}
+        <p class="muted">เพิ่มเพื่อน LINE เพื่อรับข่าวสารคูปองครั้งถัดไป</p>
+        ${friendButtonHtml()}
+      </div>`;
+      break;
+    }
+
+    case 'NOT_FRIEND':
+      app.innerHTML = `<div class="card center">
+        <h1 style="font-size:19px">กรุณาเพิ่มเพื่อนก่อนรับคูปอง</h1>
+        <p class="muted">เพิ่มเพื่อน LINE Official Account ของร้าน แล้วกดตรวจสอบอีกครั้ง</p>
+        ${friendButtonHtml()}
+        <button class="sub" onclick="refresh()">เพิ่มเพื่อนแล้ว ตรวจสอบอีกครั้ง</button>
+      </div>`;
+      break;
+
+    case 'LIMIT_OTHER_STORE':
+      app.innerHTML = `<div class="card center">
+        <h1 style="font-size:19px">วันนี้คุณได้รับคูปองของสาขาอื่นแล้ว</h1>
+        <p class="muted">1 คน 1 สิทธิ์ต่อวัน</p>
+      </div>`;
+      break;
+
+    case 'STORE_INACTIVE':
+      app.innerHTML = `<div class="card center"><h1 style="font-size:19px">ขณะนี้ไม่มีคูปองสำหรับสาขานี้</h1></div>`;
+      break;
+
+    default:
+      renderError();
+  }
+}
+
+function renderError(msg) {
+  if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
+  app.innerHTML = `<div class="card center">
+    <h1 style="font-size:19px">${esc(msg || 'เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง')}</h1>
+    <button class="sub" onclick="refresh()">ลองอีกครั้ง</button>
+  </div>`;
+}
+
+main();
+</script>
+</body>
+</html>
