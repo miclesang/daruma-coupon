@@ -50,6 +50,7 @@ const LIFF_ID = new URLSearchParams(location.search).get('liff') || DEFAULT_LIFF
 
 const app = document.getElementById('app');
 let clockTimer = null;
+let lastSettings = {};   // 最後に受け取った設定（友だち追加ボタンの行き先などに使う）
 
 /** 画面に表示する文字を安全にする（記号を無害化） */
 function esc(s) {
@@ -59,6 +60,22 @@ function esc(s) {
 
 /** "2026-11-07 19:00:00" や "19:00" から "19:00" を取り出す */
 function hhmm(s) { return String(s || '').split(' ').pop().slice(0, 5); }
+
+/** "2026-12-12 10:00:00" から "12 ธ.ค." を作る（キャンペーン用） */
+const TH_MONTHS = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+function thDate(s) {
+  const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? Number(m[3]) + ' ' + TH_MONTHS[Number(m[2]) - 1] : '';
+}
+function isCampaign(s) { return s && s.mode === 'CAMPAIGN'; }
+/** キャンペーンの利用日時「วันที่ 12 ธ.ค. เวลา 10:00–19:00 น.」 */
+function useText(s) {
+  return `วันที่ ${thDate(s.useFrom)} เวลา ${hhmm(s.useFrom)}–${hhmm(s.useTo)} น.`;
+}
+/** 店ごとの公式アカウントを友だち追加する（未設定ならMEGA） */
+function openFriend() {
+  liff.openWindow({ url: lastSettings.oaUrl || OA_ADD_FRIEND_URL });
+}
 
 /** 次回の配布日を「วันเสาร์ที่ 7 พ.ย.」の形にする */
 function nextDayText(next) {
@@ -142,6 +159,14 @@ function handle(r) {
 /* ===================== 画面の描画 ===================== */
 
 function condHtml(s) {
+  if (isCampaign(s)) {
+    return `<ul class="cond">
+    <li>ส่วนลด ${esc(s.discount)} บาท เมื่อซื้อครบ ${esc(s.minPurchase)} บาทขึ้นไป</li>
+    <li>ใช้ได้เฉพาะ${esc(useText(s))} เท่านั้น</li>
+    <li>1 คน 1 สิทธิ์</li>
+    <li>ไม่สามารถใช้ร่วมกับบัตรส่วนลดคิวหน้าร้านในบิลเดียวกันได้</li>
+  </ul>`;
+  }
   return `<ul class="cond">
     <li>ส่วนลด ${esc(s.discount)} บาท เมื่อซื้อครบ ${esc(s.minPurchase)} บาทขึ้นไป</li>
     <li>ใช้ได้ถึง ${esc(s.useEnd)} น. ของวันที่รับคูปองเท่านั้น</li>
@@ -151,12 +176,13 @@ function condHtml(s) {
 }
 
 function friendButtonHtml() {
-  return `<button class="line" onclick="liff.openWindow({ url: OA_ADD_FRIEND_URL })">เพิ่มเพื่อน LINE</button>`;
+  return `<button class="line" onclick="openFriend()">เพิ่มเพื่อน LINE</button>`;
 }
 
 function render(r) {
   if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
   const s = r.settings || {};
+  lastSettings = s;
   if (r.storeName) document.getElementById('store').textContent = r.storeName;
 
   switch (r.state) {
@@ -191,7 +217,9 @@ function render(r) {
         <div id="qr"></div>
         <div class="clock" id="clock"></div>
         <p><b>แสดง QR นี้ที่แคชเชียร์</b></p>
-        <p class="muted">ใช้ได้ถึง ${esc(hhmm(r.coupon.expiresAt))} น. วันนี้</p>
+        <p class="muted">${isCampaign(s)
+          ? 'ใช้ได้เฉพาะ' + esc(useText(s))
+          : 'ใช้ได้ถึง ' + esc(hhmm(r.coupon.expiresAt)) + ' น. วันนี้'}</p>
         <div style="text-align:left">${condHtml(s)}</div>
         <button class="sub" onclick="refresh()">อัปเดตสถานะ</button>
       </div>`;
@@ -227,7 +255,9 @@ function render(r) {
     case 'BEFORE':
       app.innerHTML = `<div class="card center">
         <h1>ยังไม่เปิดรับคูปอง</h1>
-        <p>เริ่มรับได้เวลา <b>${esc(s.issueStart)} น.</b></p>
+        <p>เริ่มรับได้${isCampaign(s)
+          ? `วันที่ <b>${esc(thDate(s.issueFrom))} เวลา ${esc(hhmm(s.issueFrom))} น.</b>`
+          : `เวลา <b>${esc(s.issueStart)} น.</b>`}</p>
         <button class="sub" onclick="refresh()">ลองอีกครั้ง</button>
       </div>`;
       break;
@@ -235,6 +265,14 @@ function render(r) {
     case 'CLOSED':
     case 'NOT_DAY':
     case 'SOLD_OUT': {
+      if (isCampaign(s)) {
+        app.innerHTML = `<div class="card center">
+          <h1 style="font-size:19px">${r.state === 'SOLD_OUT' ? 'ขออภัยค่ะ คูปองหมดแล้ว' : 'ขออภัยค่ะ หมดเวลารับคูปองแล้ว'}</h1>
+          <p class="muted">เพิ่มเพื่อน LINE เพื่อรับข่าวสารโปรโมชั่นครั้งถัดไป</p>
+          ${friendButtonHtml()}
+        </div>`;
+        break;
+      }
       const title = r.state === 'CLOSED' ? 'ขออภัยค่ะ หมดเวลารับคูปองของวันนี้แล้ว'
                   : r.state === 'SOLD_OUT' ? 'ขออภัยค่ะ คูปองของวันนี้หมดแล้ว'
                   : 'วันนี้ไม่มีการแจกคูปอง';
