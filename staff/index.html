@@ -180,6 +180,14 @@ function showCheck(r, justRedeemed) {
         <p>คูปองวันที่ ${esc(String(r.expiresAt).slice(0, 10))} หมดอายุเวลา ${esc(hhmm(r.expiresAt))} น.</p></div>${again}`;
       return;
 
+    case 'NOT_YET': {
+      const m = String(r.useFrom || '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})/);
+      const when = m ? `วันที่ ${Number(m[3])}/${Number(m[2])} ตั้งแต่ ${m[4]} น.` : esc(r.useFrom);
+      app.innerHTML = `<div class="result r-orange"><h1>ยังใช้ไม่ได้</h1>
+        <p>คูปองนี้ใช้ได้${when}</p></div>${again}`;
+      return;
+    }
+
     case 'OTHER_STORE':
       app.innerHTML = `<div class="result r-orange"><h1>คูปองสาขาอื่น</h1>
         <p>คูปองนี้ใช้ได้ที่ ${esc(r.storeName)} เท่านั้น</p></div>${again}`;
