@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MEGA DARUMA Coupon</title>
+<title>DARUMA Coupon</title>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <style>
@@ -35,7 +35,7 @@
 </style>
 </head>
 <body>
-<header id="store">MEGA DARUMA</header>
+<header id="store">DARUMA Coupon</header>
 <main id="app"><div class="card center"><p class="muted">กำลังโหลด...</p></div></main>
 
 <script>
@@ -187,7 +187,7 @@ function render(r) {
 
   switch (r.state) {
     case 'CAN_ISSUE': {
-      const store = esc(r.storeName || 'MEGA DARUMA WAREHOUSE PATTAYA');
+      const store = esc(r.storeName || 'DARUMA');
       app.innerHTML = `<div class="card">
         <h1>คูปองส่วนลด</h1>
         <div class="big">${esc(s.discount)} บาท</div>
