@@ -68,9 +68,20 @@ function thDate(s) {
   return m ? Number(m[3]) + ' ' + TH_MONTHS[Number(m[2]) - 1] : '';
 }
 function isCampaign(s) { return s && s.mode === 'CAMPAIGN'; }
-/** キャンペーンの利用日時「วันที่ 12 ธ.ค. เวลา 10:00–19:00 น.」 */
+function isWeekly(s) { return s && s.mode === 'WEEKLY'; }
+/** "2026-12-18 ..." の曜日（วันศุกร์ など） */
+const TH_DAYS = ['วันอาทิตย์','วันจันทร์','วันอังคาร','วันพุธ','วันพฤหัสบดี','วันศุกร์','วันเสาร์'];
+function thDay(s) {
+  const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? TH_DAYS[new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay()] : '';
+}
+/** 利用日時：1日なら「วันศุกร์ที่ 18 ธ.ค. เวลา 17:00–22:00 น.」、2日以上なら「วันเสาร์ที่ 19 ธ.ค. – วันอาทิตย์ที่ 20 ธ.ค. (ถึง 19:00 น.)」 */
 function useText(s) {
-  return `วันที่ ${thDate(s.useFrom)} เวลา ${hhmm(s.useFrom)}–${hhmm(s.useTo)} น.`;
+  if (String(s.useFrom).slice(0, 10) === String(s.useTo).slice(0, 10)) {
+    return `${isWeekly(s) ? thDay(s.useFrom) : 'วัน'}ที่ ${thDate(s.useFrom)} เวลา ${hhmm(s.useFrom)}–${hhmm(s.useTo)} น.`;
+  }
+  const from = hhmm(s.useFrom) === '00:00' ? '' : ` ตั้งแต่ ${hhmm(s.useFrom)} น.`;
+  return `${thDay(s.useFrom)}ที่ ${thDate(s.useFrom)}${from} – ${thDay(s.useTo)}ที่ ${thDate(s.useTo)} (ถึง ${hhmm(s.useTo)} น.)`;
 }
 /** 店ごとの公式アカウントを友だち追加する（未設定ならMEGA） */
 function openFriend() {
@@ -159,6 +170,14 @@ function handle(r) {
 /* ===================== 画面の描画 ===================== */
 
 function condHtml(s) {
+  if (isWeekly(s)) {
+    return `<ul class="cond">
+    <li>ส่วนลด ${esc(s.discount)} บาท เมื่อซื้อครบ ${esc(s.minPurchase)} บาทขึ้นไป</li>
+    <li>รับคูปองได้ทุกวัน ใช้ได้เฉพาะ${esc(useText(s))} เท่านั้น</li>
+    <li>1 คน 1 สิทธิ์ต่อสัปดาห์</li>
+    <li>ไม่สามารถใช้ร่วมกับบัตรส่วนลดคิวหน้าร้านในบิลเดียวกันได้</li>
+  </ul>`;
+  }
   if (isCampaign(s)) {
     return `<ul class="cond">
     <li>ส่วนลด ${esc(s.discount)} บาท เมื่อซื้อครบ ${esc(s.minPurchase)} บาทขึ้นไป</li>
@@ -217,7 +236,7 @@ function render(r) {
         <div id="qr"></div>
         <div class="clock" id="clock"></div>
         <p><b>แสดง QR นี้ที่แคชเชียร์</b></p>
-        <p class="muted">${isCampaign(s)
+        <p class="muted">${isCampaign(s) || isWeekly(s)
           ? 'ใช้ได้เฉพาะ' + esc(useText(s))
           : 'ใช้ได้ถึง ' + esc(hhmm(r.coupon.expiresAt)) + ' น. วันนี้'}</p>
         <div style="text-align:left">${condHtml(s)}</div>
@@ -269,6 +288,15 @@ function render(r) {
         app.innerHTML = `<div class="card center">
           <h1 style="font-size:19px">${r.state === 'SOLD_OUT' ? 'ขออภัยค่ะ คูปองหมดแล้ว' : 'ขออภัยค่ะ หมดเวลารับคูปองแล้ว'}</h1>
           <p class="muted">เพิ่มเพื่อน LINE เพื่อรับข่าวสารโปรโมชั่นครั้งถัดไป</p>
+          ${friendButtonHtml()}
+        </div>`;
+        break;
+      }
+      if (isWeekly(s)) {
+        app.innerHTML = `<div class="card center">
+          <h1 style="font-size:19px">ขออภัยค่ะ หมดเวลารับคูปองของสัปดาห์นี้แล้ว</h1>
+          ${r.next ? `<p>เริ่มรับคูปองรอบใหม่: <b>${esc(nextDayText(r.next))}</b></p>` : ''}
+          <p class="muted">เพิ่มเพื่อน LINE เพื่อรับข่าวสารคูปองครั้งถัดไป</p>
           ${friendButtonHtml()}
         </div>`;
         break;
